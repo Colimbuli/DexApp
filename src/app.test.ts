@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseOcr } from './ocr'
 import { unitValue, totalValue } from './pricing'
-import { mapCard, rankCards } from './tcgdex'
+import { fetchPolicy, mapCard, nameScore, NetworkError, rankBriefs, rankCards, searchBriefs } from './tcgdex'
 import { toCsv } from './csv'
 import { addToCollection, createProfile, db, refreshPrices, verifyPin } from './db'
 
@@ -96,7 +96,6 @@ describe('englisch', () => {
 })
 
 import { findCards, similarity, localIdVariants, clearSetCache } from './tcgdex'
-import { vi } from 'vitest'
 describe('Suche über Nummer', () => {
   it('unscharfer Namensvergleich', () => {
     expect(similarity('EJektek', 'Elektek')).toBeGreaterThan(0.8)
@@ -350,5 +349,56 @@ describe('Sortierung nach Set', () => {
     expect(g.map((x) => [x.name, x.year, x.count, x.value])).toEqual([
       ['151', 2023, 3, 3], ['Drachenwandel', 2021, 3, 1001], ['Grundset', undefined, 1, 1],
     ])
+  })
+})
+
+describe('Namensranking der Kurztreffer', () => {
+  it('„Mega“: Mega-…-Karten vor Meganie/Yanmega, alle Mega-Lucario-ex in den Top 30 bei „Mega-Lucario“', async () => {
+    const briefs = (await import('./__fixtures__/mega-de.json')).default as { id: string; name: string }[]
+    const top = rankBriefs(briefs, ['Mega']).slice(0, 30)
+    expect(top.every((b) => b.name.startsWith('Mega-') || b.name.startsWith('Mega '))).toBe(true)
+    const lucario = briefs.filter((b) => b.name === 'Mega-Lucario-ex').map((b) => b.id)
+    const top2 = rankBriefs(briefs, ['Mega-Lucario']).slice(0, 30).map((b) => b.id)
+    expect(lucario.length).toBeGreaterThan(5)
+    expect(lucario.every((id) => top2.includes(id))).toBe(true)
+    expect(top2.slice(0, lucario.length).sort()).toEqual([...lucario].sort())
+  })
+  it('nameScore: exakt > Namenswort > beginnt mit > enthält', () => {
+    expect(nameScore('Mega', 'Mega')).toBe(5)
+    expect(nameScore('Mega', 'Mega-Lucario-ex')).toBe(4)
+    expect(nameScore('Mega', 'Meganie')).toBe(3)
+    expect(nameScore('Mega', 'Yanmega')).toBe(2)
+  })
+})
+
+describe('Netzwerk-Wiederholung', () => {
+  afterEach(() => { vi.unstubAllGlobals(); fetchPolicy.retryDelays = [1000, 3000] })
+  it('wiederholt nach Netzfehler und 503, dann Erfolg', async () => {
+    fetchPolicy.retryDelays = [1, 1]
+    let n = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      n++
+      if (n === 1) throw new TypeError('Failed to fetch')
+      if (n === 2) return new Response('', { status: 503 })
+      return new Response(JSON.stringify([{ id: 'x-1', localId: '1', name: 'Mega-Lucario-ex' }]), { status: 200 })
+    }))
+    expect((await searchBriefs('Mega', 'de')).length).toBe(1)
+    expect(n).toBe(3)
+  })
+  it('gibt nach allen Versuchen NetworkError mit klarer Meldung', async () => {
+    fetchPolicy.retryDelays = [1]
+    const f = vi.fn(async () => { throw new TypeError('Failed to fetch') })
+    vi.stubGlobal('fetch', f)
+    const err = await searchBriefs('Mega', 'de').catch((e) => e)
+    expect(err).toBeInstanceOf(NetworkError)
+    expect(err.message).toContain('nicht erreichbar')
+    expect(f).toHaveBeenCalledTimes(2)
+  })
+  it('wiederholt 400er nicht', async () => {
+    fetchPolicy.retryDelays = [1, 1]
+    const f = vi.fn(async () => new Response('', { status: 400 }))
+    vi.stubGlobal('fetch', f)
+    await expect(searchBriefs('Mega', 'de')).rejects.toThrow('TCGdex-Fehler 400')
+    expect(f).toHaveBeenCalledTimes(1)
   })
 })

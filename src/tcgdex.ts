@@ -23,11 +23,48 @@ interface RawCard extends RawBrief {
   }
 }
 
+/** Netz-/Dienstfehler (kein Treffer-Problem) – für verständliche Meldungen in der UI */
+export class NetworkError extends Error {
+  constructor(public offline: boolean, detail: string) {
+    super(offline ? 'Keine Internetverbindung.' : `Kartendienst (TCGdex) nicht erreichbar – später erneut versuchen. (${detail})`)
+    this.name = 'NetworkError'
+  }
+}
+
+/** Wartezeiten zwischen Wiederholungen (ms); in Tests überschreibbar */
+export const fetchPolicy = { retryDelays: [1000, 3000], timeoutMs: 15000 }
+
+const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+async function fetchOnce(url: string): Promise<Response> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), fetchPolicy.timeoutMs)
+  try {
+    return await fetch(url, { signal: ctrl.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function getJson<T>(lang: Lang, path: string): Promise<T> {
-  const res = await fetch(BASE + lang + path)
-  if (res.status === 404) return [] as unknown as T
-  if (!res.ok) throw new Error(`TCGdex-Fehler ${res.status}`)
-  return (await res.json()) as T
+  const url = BASE + lang + path
+  let last = ''
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetchOnce(url)
+      if (res.status === 404) return [] as unknown as T
+      if (res.ok) return (await res.json()) as T
+      // 429/5xx: vorübergehend → wiederholen; andere Fehler sofort melden
+      if (res.status !== 429 && res.status < 500) throw new Error(`TCGdex-Fehler ${res.status}`)
+      last = `HTTP ${res.status}`
+    } catch (e) {
+      if (!(e instanceof TypeError) && (e as Error).name !== 'AbortError') throw e
+      last = (e as Error).name === 'AbortError' ? 'Zeitüberschreitung' : (e as Error).message
+    }
+    if (isOffline() || attempt >= fetchPolicy.retryDelays.length) throw new NetworkError(isOffline(), last)
+    await sleep(fetchPolicy.retryDelays[attempt])
+  }
 }
 
 export const imageUrl = (image?: string) => (image ? `${image}/low.webp` : undefined)
@@ -132,6 +169,8 @@ async function findCardsIn(lang: Lang, q: SearchQuery): Promise<CardInfo[]> {
     const byNumber = list.filter((b) => numericId(b.localId) === q.number)
     if (byNumber.length) list = byNumber
   }
+  // Die API liefert nach Nummer sortiert – vor dem Abschneiden nach Namensnähe ordnen
+  list = rankBriefs(list, q.names)
   const details = (await Promise.all(list.slice(0, 30).map((b) => getCard(b.id, lang).catch(() => undefined)))).filter(
     (c): c is CardInfo => !!c,
   )
@@ -241,6 +280,28 @@ export async function findByPromo(lang: Lang, code: string): Promise<CardInfo[]>
 
 const norm = (s: string) =>
   s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '')
+
+/**
+ * Wie gut passt ein Kartenname zum Suchbegriff? 5 exakt, 4 ganzes Namenswort
+ * („Mega“ in „Mega-Lucario-ex“), 3 beginnt damit, 2 enthält es, sonst Ähnlichkeit (0–1).
+ */
+export function nameScore(query: string, name: string): number {
+  const q = norm(query)
+  if (!q) return 0
+  const full = norm(name)
+  if (full === q) return 5
+  if (name.split(/[\s-]+/).map(norm).includes(q)) return 4
+  if (full.startsWith(q)) return 3
+  if (full.includes(q)) return 2
+  return similarity(query, name)
+}
+
+/** Kurztreffer nach bestem Namens-Score ordnen (stabil, d. h. sonst API-Reihenfolge) */
+export function rankBriefs<B extends { name: string }>(briefs: B[], names: string[]): B[] {
+  if (!names.length) return briefs
+  const score = (b: B) => Math.max(...names.map((n) => nameScore(n, b.name)))
+  return briefs.map((b, i) => ({ b, i, s: score(b) })).sort((x, y) => y.s - x.s || x.i - y.i).map((x) => x.b)
+}
 
 export function levenshtein(a: string, b: string): number {
   const prev = Array.from({ length: b.length + 1 }, (_, i) => i)

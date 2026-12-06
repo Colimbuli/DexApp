@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { findCards } from './tcgdex'
+import { findCards, NetworkError } from './tcgdex'
 import type { CardInfo } from './types'
 import { Results } from './Results'
 import { LangSelect, useLangChoice } from './LangSelect'
@@ -31,7 +31,7 @@ export function Search({ onPick }: { onPick: (c: CardInfo) => void }) {
     try {
       setCards(await findCards({ names: name.trim() ? [name.trim()] : [], number, total, prefix, promoCode, lang }, 20))
     } catch (e) {
-      setErr('Suche fehlgeschlagen – Internetverbindung prüfen. ' + (e as Error).message)
+      setErr(e instanceof NetworkError ? e.message : 'Suche fehlgeschlagen: ' + (e as Error).message)
     } finally { setBusy(false) }
   }
 
@@ -46,7 +46,12 @@ export function Search({ onPick }: { onPick: (c: CardInfo) => void }) {
         <input value={nr} inputMode="text" autoComplete="off" onChange={(e) => setNr(e.target.value)} placeholder="z. B. 025/159, TG05/TG30, SWSH062" />
         <button className="primary" disabled={busy} style={{ marginTop: 10, width: '100%' }}>{busy ? 'Suche …' : 'Suchen'}</button>
       </form>
-      {err && <p className="err">{err}</p>}
+      {err && (
+        <p className="err">
+          {err}{' '}
+          {!busy && (name.trim() || nr.trim()) && <button type="button" onClick={go}>Erneut versuchen</button>}
+        </p>
+      )}
       {cards && cards.length === 0 && <p className="muted">Keine Treffer.</p>}
       {cards && <div style={{ marginTop: 12 }}><Results cards={cards} onPick={onPick} /></div>}
     </main>
