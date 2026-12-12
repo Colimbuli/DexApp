@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie'
-import type { CardDetails, CardInfo, CollectionEntry, Condition, Lang, Profile } from './types'
-import { basePrice } from './pricing'
+import type { CardDetails, CardInfo, CollectionEntry, Condition, Lang, Profile, Variant } from './types'
+import { basePrice, entryVariant } from './pricing'
 
 export interface CacheRow<T> {
   key: string
@@ -27,6 +27,13 @@ class AppDb extends Dexie {
         }),
       )
     this.version(3).stores({ cardCache: '&key', setCache: '&key' })
+    // Häkchen „Holo / Reverse Holo“ → Variante; bisher mit Reverse-Preis bewertet
+    this.version(4).upgrade((tx) =>
+      tx.table('entries').toCollection().modify((e: CollectionEntry) => {
+        e.variant = entryVariant(e)
+        delete e.holo
+      }),
+    )
   }
 }
 
@@ -71,7 +78,7 @@ export async function deleteProfile(id: number) {
 export interface AddOptions {
   qty: number
   condition: Condition
-  holo: boolean
+  variant: Variant
 }
 
 /** Gleiche Karte mit gleichem Zustand/Variante wird zusammengeführt. */
@@ -79,7 +86,7 @@ export async function addToCollection(profileId: number, card: CardInfo, o: AddO
   const existing = await db.entries
     .where('profileId')
     .equals(profileId)
-    .filter((e) => e.cardId === card.id && e.lang === card.lang && e.condition === o.condition && e.holo === o.holo)
+    .filter((e) => e.cardId === card.id && e.lang === card.lang && e.condition === o.condition && entryVariant(e) === o.variant)
     .first()
   const price = {
     basePrice: card.pricing.eur,
@@ -103,7 +110,7 @@ export async function addToCollection(profileId: number, card: CardInfo, o: AddO
     image: card.image,
     qty: o.qty,
     condition: o.condition,
-    holo: o.holo,
+    variant: o.variant,
     ...price,
     addedAt: new Date().toISOString(),
   })
@@ -123,7 +130,7 @@ export async function refreshPrices(
     const [lang, id] = key.split(/\|(.*)/s) as [Lang, string]
     try {
       const card = await fetchCard(id, lang)
-      if (!card || basePrice(card.pricing, false) === undefined) throw new Error('kein Preis')
+      if (!card || basePrice(card.pricing) === undefined) throw new Error('kein Preis')
       await db.entries
         .where('profileId')
         .equals(profileId)
@@ -164,7 +171,10 @@ export async function exportBackup(profileId: number): Promise<Backup> {
 export async function importBackup(profileId: number, data: unknown): Promise<number> {
   const b = data as Backup
   if (!b || b.version !== 1 || !Array.isArray(b.entries)) throw new Error('Ungültige Sicherungsdatei')
-  const rows = b.entries.map((e) => ({ ...e, profileId, qty: Math.max(1, Math.floor(Number(e.qty) || 1)), lang: e.lang === 'en' ? 'en' : 'de' }))
+  const rows = b.entries.map((e) => {
+    const { holo: _legacy, ...rest } = e
+    return { ...rest, profileId, qty: Math.max(1, Math.floor(Number(e.qty) || 1)), lang: e.lang === 'en' ? 'en' : 'de', variant: entryVariant(e) }
+  })
   await db.entries.bulkAdd(rows as CollectionEntry[])
   return rows.length
 }

@@ -14,7 +14,7 @@ export function Results({ cards, onPick }: { cards: CardInfo[]; onPick: (c: Card
           <div className="grow">
             <strong>{c.name}</strong><LangBadge lang={c.lang} />
             <div className="muted">{c.setName} · {formatNumber(c.localId, c.setTotal)}<RarityBadge rarity={c.rarity} /></div>
-            <div className="price">{fmtEur(basePrice(c.pricing, false))}</div>
+            <div className="price">{fmtEur(basePrice(c.pricing))}</div>
           </div>
           <button className="primary" onClick={() => onPick(c)}>Wählen</button>
         </div>

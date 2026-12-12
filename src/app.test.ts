@@ -2,9 +2,11 @@ import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseOcr } from './ocr'
 import { unitValue, totalValue } from './pricing'
-import { fetchPolicy, mapCard, nameScore, NetworkError, rankBriefs, rankCards, searchBriefs } from './tcgdex'
+import { fetchPolicy, mapCard, mapVariants, nameScore, NetworkError, rankBriefs, rankCards, searchBriefs } from './tcgdex'
 import { toCsv } from './csv'
-import { addToCollection, createProfile, db, refreshPrices, verifyPin } from './db'
+import { addToCollection, createProfile, db, importBackup, refreshPrices, verifyPin } from './db'
+import { defaultVariant } from './AddDialog'
+import { priceIsFallback } from './pricing'
 
 const raw = {
   id: 'sv01-025', localId: '025', name: 'Pikachu', image: 'https://assets.tcgdex.net/de/sv/sv01/025',
@@ -34,16 +36,19 @@ describe('pricing & mapping', () => {
     expect(card.image).toMatch(/low\.webp$/)
   })
   it('wendet Zustandsfaktor an', () => {
-    expect(unitValue({ basePrice: 10, holo: false, condition: 'LP' })).toBe(5.5)
+    expect(unitValue({ basePrice: 10, variant: 'normal', condition: 'LP' })).toBe(5.5)
+    expect(unitValue({ basePrice: 10, baseHoloPrice: 20, variant: 'reverse', condition: 'NM' })).toBe(20)
+    expect(unitValue({ basePrice: 10, baseHoloPrice: 20, variant: 'holo', condition: 'NM' })).toBe(10)
+    expect(unitValue({ variant: 'normal', condition: 'NM' })).toBeUndefined()
+    // Alteinträge: Häkchen = Reverse-Preis
     expect(unitValue({ basePrice: 10, baseHoloPrice: 20, holo: true, condition: 'NM' })).toBe(20)
-    expect(unitValue({ holo: false, condition: 'NM' })).toBeUndefined()
   })
   it('rankt nach Nummer und Gesamtzahl', () => {
     const other = { ...card, id: 'x', localId: '026', setTotal: 100 }
     expect(rankCards([other, card], { names: ['Pikachu'], number: 25, total: 198 })[0].id).toBe('sv01-025')
   })
   it('CSV mit Dezimalkomma', () => {
-    const csv = toCsv([{ profileId: 1, cardId: 'a', lang: 'en', name: 'A;B', setName: 'S', localId: '1', qty: 2, condition: 'NM', holo: false, basePrice: 1.5, addedAt: '' }])
+    const csv = toCsv([{ profileId: 1, cardId: 'a', lang: 'en', name: 'A;B', setName: 'S', localId: '1', qty: 2, condition: 'NM', variant: 'normal', basePrice: 1.5, addedAt: '' }])
     expect(csv).toContain('"A;B";EN;')
     expect(csv).toContain('1,50;3,00')
   })
@@ -56,10 +61,10 @@ describe('db', () => {
     expect(await verifyPin(p, '1234')).toBe(true)
     expect(await verifyPin(p, '0000')).toBe(false)
     const card = mapCard(raw, 'de')
-    await addToCollection(id, card, { qty: 1, condition: 'NM', holo: false })
-    await addToCollection(id, card, { qty: 2, condition: 'NM', holo: false })
-    await addToCollection(id, card, { qty: 1, condition: 'LP', holo: false })
-    await addToCollection(id, { ...card, lang: 'en' }, { qty: 1, condition: 'NM', holo: false })
+    await addToCollection(id, card, { qty: 1, condition: 'NM', variant: 'normal' })
+    await addToCollection(id, card, { qty: 2, condition: 'NM', variant: 'normal' })
+    await addToCollection(id, card, { qty: 1, condition: 'LP', variant: 'normal' })
+    await addToCollection(id, { ...card, lang: 'en' }, { qty: 1, condition: 'NM', variant: 'normal' })
     const rows = await db.entries.where('profileId').equals(id).toArray()
     expect(rows).toHaveLength(3)
     expect(totalValue(rows)).toBeCloseTo(4 * 1.5 + 0.55 * 1.5)
@@ -293,7 +298,7 @@ describe('Filter & Kartendaten', () => {
   })
   it('Backfill ergänzt Typ, Jahr usw. einmalig', async () => {
     const id = await createProfile('BF')
-    await db.entries.add({ profileId: id, cardId: 'sv03.5-078', lang: 'de', name: 'Gallopa', setName: '151', localId: '078', qty: 1, condition: 'NM', holo: false, addedAt: '' })
+    await db.entries.add({ profileId: id, cardId: 'sv03.5-078', lang: 'de', name: 'Gallopa', setName: '151', localId: '078', qty: 1, condition: 'NM', variant: 'normal', addedAt: '' })
     let calls = 0
     const fetchCard = async () => { calls++; return mapCard({ ...raw, id: 'sv03.5-078', rarity: 'Nicht so häufig', types: ['Feuer'], set: { id: 'sv03.5', cardCount: { official: 165 } } } as never, 'de') }
     await backfillCardInfo(id, fetchCard, async () => '2023-09-22')
@@ -400,5 +405,43 @@ describe('Netzwerk-Wiederholung', () => {
     vi.stubGlobal('fetch', f)
     await expect(searchBriefs('Mega', 'de')).rejects.toThrow('TCGdex-Fehler 400')
     expect(f).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Varianten', () => {
+  it('mappt TCGdex-Varianten', () => {
+    expect(mapVariants({ normal: false, reverse: false, holo: true, firstEdition: false })).toEqual(['holo'])
+    expect(mapVariants({ normal: true, reverse: true, holo: false })).toEqual(['normal', 'reverse'])
+    expect(mapVariants(undefined)).toBeUndefined()
+    expect(mapVariants({})).toBeUndefined()
+  })
+  it('Vorauswahl: Normal, sonst erste bekannte Variante', () => {
+    expect(defaultVariant({ variants: ['holo'] })).toBe('holo')
+    expect(defaultVariant({ variants: ['normal', 'reverse'] })).toBe('normal')
+    expect(defaultVariant({})).toBe('normal')
+  })
+  it('Preis-Näherung wird erkannt', () => {
+    expect(priceIsFallback(5, undefined, 'reverse')).toBe(true)
+    expect(priceIsFallback(5, 8, 'reverse')).toBe(false)
+    expect(priceIsFallback(undefined, 8, 'holo')).toBe(true)
+    expect(priceIsFallback(undefined, undefined, 'holo')).toBe(false)
+  })
+  it('Holo und Reverse werden getrennt geführt, CSV zeigt Variante', async () => {
+    const id = await createProfile('Var')
+    const card = mapCard(raw, 'de')
+    await addToCollection(id, card, { qty: 1, condition: 'NM', variant: 'holo' })
+    await addToCollection(id, card, { qty: 1, condition: 'NM', variant: 'reverse' })
+    await addToCollection(id, card, { qty: 1, condition: 'NM', variant: 'reverse' })
+    const rows = await db.entries.where('profileId').equals(id).sortBy('variant')
+    expect(rows.map((r) => [r.variant, r.qty])).toEqual([['holo', 1], ['reverse', 2]])
+    expect(totalValue(rows)).toBeCloseTo(1.5 + 2 * 4)
+    expect(toCsv(rows)).toContain(';Reverse Holo;')
+  })
+  it('Backup-Import wandelt altes Holo-Häkchen um', async () => {
+    const id = await createProfile('Imp')
+    await importBackup(id, { version: 1, profileName: 'x', entries: [{ cardId: 'a', lang: 'de', name: 'A', setName: 'S', localId: '1', qty: 1, condition: 'NM', holo: true, addedAt: '' }] })
+    const e = (await db.entries.where('profileId').equals(id).first())!
+    expect(e.variant).toBe('reverse')
+    expect('holo' in e).toBe(false)
   })
 })

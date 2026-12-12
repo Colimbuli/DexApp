@@ -5,10 +5,15 @@ export const LANG_LABEL: Record<Lang, string> = { de: 'DE', en: 'EN' }
 
 export type Condition = 'MT' | 'NM' | 'EX' | 'GD' | 'LP' | 'PL' | 'PO'
 
+/** normal = ohne Glanz, holo = Bild glänzt (Holo-Rare), reverse = alles außer dem Bild glänzt */
+export type Variant = 'normal' | 'holo' | 'reverse'
+export const VARIANTS: Variant[] = ['normal', 'holo', 'reverse']
+export const VARIANT_LABEL: Record<Variant, string> = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse Holo' }
+
 export interface CardPricing {
   /** Cardmarket-Trendpreis in EUR (Normalversion) */
   eur?: number
-  /** Cardmarket-Trendpreis in EUR (Holo/Reverse Holo) */
+  /** Cardmarket-Trendpreis in EUR für die Reverse-Holo-Variante (TCGdex: trend-holo) */
   eurHolo?: number
   updated?: string
 }
@@ -28,6 +33,8 @@ export interface CardInfo {
   /** Basis, Phase 1, Phase 2 … */
   stage?: string
   types?: string[]
+  /** laut Katalog existierende Varianten; undefined = unbekannt */
+  variants?: Variant[]
   hp?: number
   illustrator?: string
   regulationMark?: string
@@ -71,7 +78,9 @@ export interface CollectionEntry extends CardDetails {
   image?: string
   qty: number
   condition: Condition
-  holo: boolean
+  variant: Variant
+  /** veraltet (vor Varianten): true = mit Reverse-Preis bewertet */
+  holo?: boolean
   /** Basispreis (Near Mint) zum Zeitpunkt der letzten Aktualisierung */
   basePrice?: number
   baseHoloPrice?: number

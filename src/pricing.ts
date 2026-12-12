@@ -1,4 +1,4 @@
-import type { CardPricing, CollectionEntry, Condition } from './types'
+import type { CardPricing, CollectionEntry, Condition, Variant } from './types'
 
 /**
  * Cardmarket-Trendpreise beziehen sich im Wesentlichen auf Near Mint.
@@ -24,13 +24,28 @@ export const CONDITION_LABEL: Record<Condition, string> = {
   PO: 'Poor',
 }
 
-export function basePrice(p: CardPricing, holo: boolean): number | undefined {
-  if (holo) return p.eurHolo ?? p.eur
-  return p.eur ?? p.eurHolo
+/**
+ * Normal und Holo (Holo-Rare) → Normalpreis; Reverse Holo → Reverse-Preis.
+ * Fehlt der passende Preis, wird der andere als Näherung genommen (siehe priceIsFallback).
+ */
+export function variantPrice(normal: number | undefined, reverse: number | undefined, v: Variant): number | undefined {
+  return v === 'reverse' ? reverse ?? normal : normal ?? reverse
 }
 
-export function unitValue(e: Pick<CollectionEntry, 'basePrice' | 'baseHoloPrice' | 'holo' | 'condition'>): number | undefined {
-  const base = e.holo ? e.baseHoloPrice ?? e.basePrice : e.basePrice ?? e.baseHoloPrice
+export function priceIsFallback(normal: number | undefined, reverse: number | undefined, v: Variant): boolean {
+  const own = v === 'reverse' ? reverse : normal
+  return own === undefined && variantPrice(normal, reverse, v) !== undefined
+}
+
+export function basePrice(p: CardPricing, v: Variant = 'normal'): number | undefined {
+  return variantPrice(p.eur, p.eurHolo, v)
+}
+
+/** Variante eines (evtl. alten) Eintrags */
+export const entryVariant = (e: Partial<Pick<CollectionEntry, 'variant' | 'holo'>>): Variant => e.variant ?? (e.holo ? 'reverse' : 'normal')
+
+export function unitValue(e: Pick<CollectionEntry, 'basePrice' | 'baseHoloPrice' | 'condition'> & Partial<Pick<CollectionEntry, 'variant' | 'holo'>>): number | undefined {
+  const base = variantPrice(e.basePrice, e.baseHoloPrice, entryVariant(e))
   if (base === undefined) return undefined
   return Math.round(base * CONDITION_FACTOR[e.condition] * 100) / 100
 }

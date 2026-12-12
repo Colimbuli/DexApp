@@ -106,7 +106,7 @@ export function Checklist({ profileId, onPick }: { profileId: number; onPick: (c
   const ownedValue = setEntries.reduce((s, e) => s + (unitValue(e) ?? 0) * e.qty, 0)
   const missingCards = list.filter((c) => !ownedQty.has(c.id))
   const missingLoaded = missingCards.filter((c) => cards[c.id] !== undefined)
-  const missingValue = missingLoaded.reduce((s, c) => s + (basePrice(cards[c.id]?.pricing ?? {}, false) ?? 0), 0)
+  const missingValue = missingLoaded.reduce((s, c) => s + (basePrice(cards[c.id]?.pricing ?? {}) ?? 0), 0)
   const pctRaw = list.length ? (ownedCount / list.length) * 100 : 0
   const pct = pctRaw.toLocaleString('de-DE', { maximumFractionDigits: pctRaw > 0 && pctRaw < 10 ? 1 : 0 })
   const loadedAll = list.filter((c) => cards[c.id] !== undefined).length
@@ -211,7 +211,7 @@ function Tile({ card, info, qty, total, onVisible, onPick }: {
       {qty > 0 && <span className="qty">{qty}×</span>}
       <span className="tile-info">
         <span>{formatNumber(card.localId, total)}{r && <span className={`r-${r.color} tile-r`}> {r.symbol}</span>}</span>
-        <span className="price">{info === undefined ? '…' : fmtEur(basePrice(info?.pricing ?? {}, false))}</span>
+        <span className="price">{info === undefined ? '…' : fmtEur(basePrice(info?.pricing ?? {}))}</span>
       </span>
     </button>
   )

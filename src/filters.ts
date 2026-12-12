@@ -1,4 +1,5 @@
 import { rarityInfo } from './rarity'
+import { VARIANT_LABEL, type Variant } from './types'
 
 /** Gemeinsame Sicht auf Sammlungseinträge und Katalogkarten für die Filter */
 export interface Filterable {
@@ -11,6 +12,8 @@ export interface Filterable {
   illustrator?: string
   year?: number
   lang?: string
+  /** nur Sammlungseinträge */
+  variant?: Variant
 }
 
 export interface Facet<T> {
@@ -39,6 +42,7 @@ export const FACETS: Facet<Filterable>[] = [
   { key: 'reg', label: 'Regulierung', values: (i) => one(i.regulationMark) },
   { key: 'illus', label: 'Illustrator', values: (i) => one(i.illustrator) },
   { key: 'lang', label: 'Sprache', values: (i) => one(i.lang?.toUpperCase()) },
+  { key: 'variant', label: 'Variante', values: (i) => one(i.variant && VARIANT_LABEL[i.variant]) },
 ]
 
 export type FilterState = Record<string, string>

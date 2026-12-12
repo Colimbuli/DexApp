@@ -1,4 +1,4 @@
-import type { CardInfo, Lang, LangChoice } from './types'
+import type { CardInfo, Lang, LangChoice, Variant } from './types'
 
 const BASE = 'https://api.tcgdex.net/v2/'
 
@@ -17,6 +17,7 @@ interface RawCard extends RawBrief {
   hp?: number
   illustrator?: string
   regulationMark?: string
+  variants?: { normal?: boolean; reverse?: boolean; holo?: boolean; firstEdition?: boolean }
   set?: { id?: string; name?: string; cardCount?: { official?: number; total?: number } }
   pricing?: {
     cardmarket?: Record<string, number | string | null | undefined>
@@ -71,6 +72,12 @@ export const imageUrl = (image?: string) => (image ? `${image}/low.webp` : undef
 
 const num = (v: unknown) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : undefined)
 
+export function mapVariants(v: RawCard['variants']): Variant[] | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const out = (['normal', 'holo', 'reverse'] as Variant[]).filter((k) => v[k] === true)
+  return out.length ? out : undefined
+}
+
 export function mapCard(raw: RawCard, lang: Lang): CardInfo {
   const cm = raw.pricing?.cardmarket ?? {}
   return {
@@ -89,6 +96,7 @@ export function mapCard(raw: RawCard, lang: Lang): CardInfo {
     hp: typeof raw.hp === 'number' ? raw.hp : undefined,
     illustrator: raw.illustrator,
     regulationMark: raw.regulationMark,
+    variants: mapVariants(raw.variants),
     pricing: {
       eur: num(cm['trend']) ?? num(cm['avg']),
       eurHolo: num(cm['trend-holo']) ?? num(cm['avg-holo']),

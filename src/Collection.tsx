@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { backfillCardInfo, db, exportBackup, importBackup, refreshPrices } from './db'
 import { useLive, download } from './hooks'
-import type { CollectionEntry, Condition } from './types'
-import { CONDITION_LABEL, fmtEur, totalValue, unitValue } from './pricing'
+import { VARIANT_LABEL, VARIANTS, type CollectionEntry, type Condition, type Variant } from './types'
+import { CONDITION_LABEL, entryVariant, fmtEur, totalValue, unitValue } from './pricing'
 import { getCard } from './tcgdex'
 import { toCsv } from './csv'
 import { LangBadge } from './LangSelect'
@@ -126,10 +126,12 @@ function Row({ e }: { e: CollectionEntry }) {
           <select value={e.condition} onChange={(ev) => db.entries.update(e.id!, { condition: ev.target.value as Condition })} style={{ padding: 4 }}>
             {(Object.keys(CONDITION_LABEL) as Condition[]).map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
+          <select value={entryVariant(e)} onChange={(ev) => db.entries.update(e.id!, { variant: ev.target.value as Variant })} style={{ padding: 4 }} aria-label="Variante">
+            {VARIANTS.map((v) => <option key={v} value={v}>{VARIANT_LABEL[v]}</option>)}
+          </select>
           <input type="number" min={1} value={e.qty} style={{ padding: 4 }}
             onChange={(ev) => db.entries.update(e.id!, { qty: Math.max(1, Math.floor(+ev.target.value) || 1) })} />
         </div>
-        {e.holo && <span className="muted">Holo</span>}
       </div>
       <div style={{ textAlign: 'right' }}>
         <div className="price">{fmtEur(u === undefined ? undefined : u * e.qty)}</div>
